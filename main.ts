@@ -29,6 +29,7 @@ function solve(width: number, height: number, clues: number[][]) {
   const odds = new Float64Array(width * height * 2);
   const opened = lines.map((_, i) => i);
   let budget = 80_000_000;
+  let remaining = 320_000_000;
   let best = new Int8Array(width * height);
   let bestUnknown = best.length + 1;
 
@@ -41,8 +42,9 @@ function solve(width: number, height: number, clues: number[][]) {
       pending[id] = 0;
       const { cells, empty, filled, count } = lines[id];
       const end = cells.length * count;
+      remaining -= end;
       budget -= end;
-      if (budget < 0) return false;
+      if (budget < 0 || remaining < 0) return false;
       forward.fill(0, 0, end + count);
       forward[0] = 1;
       for (let i = 0; i < cells.length; i++) {
@@ -109,7 +111,7 @@ function solve(width: number, height: number, clues: number[][]) {
     const trial = grid.slice();
     trial[chosen] = value;
     const result = search(trial, cross);
-    if (result || budget < 0) return result;
+    if (result || budget < 0 || remaining < 0) return result;
     odds.set(savedOdds);
     grid[chosen] = 3 - value;
     return search(grid, cross);
@@ -127,6 +129,8 @@ function solve(width: number, height: number, clues: number[][]) {
         const {cells, count, empty, filled} = lines[id];
         const axis = Number(id >= height), incoming = messages[1-axis], outgoing = messages[axis];
         const end = count*cells.length;
+        remaining -= end;
+        if (remaining < 0) return;
         const evidence = new Float64Array(cells.length);
         for(let i=0;i<cells.length;i++){
           const cell=cells[i], a=incoming[cell], b=outgoing[cell];
