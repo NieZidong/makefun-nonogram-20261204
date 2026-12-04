@@ -115,7 +115,97 @@ function solve(width: number, height: number, clues: number[][]) {
     return search(grid, cross);
   }
 
-  return search(best.slice(), opened) ?? best;
+  // Each line sends its crossing lines a likelihood for each cell, excluding
+  // the incoming likelihood at that cell to avoid immediately counting it twice.
+  const estimate = new Float64Array(width*height);
+  function infer(damping: number, threshold: number, reinforcement = 0, decimate = false) {
+    const grid = new Int8Array(width * height);
+    const pins = new Int8Array(grid.length);
+    const messages = [new Float64Array(grid.length).fill(.5), new Float64Array(grid.length).fill(.5)];
+    for (let round = 0; round < (decimate ? 320 : 90); round++) {
+      for (let id = 0; id < lines.length; id++) {
+        const {cells, count, empty, filled} = lines[id];
+        const axis = Number(id >= height), incoming = messages[1-axis], outgoing = messages[axis];
+        const end = count*cells.length;
+        const evidence = new Float64Array(cells.length);
+        for(let i=0;i<cells.length;i++){
+          const cell=cells[i], a=incoming[cell], b=outgoing[cell];
+          const ratio=Math.pow((a*b+.000001)/((1-a)*(1-b)+.000001),reinforcement*Math.min(1,round/60));
+          evidence[i]=pins[cell] ? pins[cell]-1 : reinforcement ? Math.max(.00001,Math.min(.99999,a*ratio/(1-a+a*ratio))) : a;
+        }
+        forward.fill(0, 0, end+count);
+        forward[0] = 1;
+        for (let i = 0; i < cells.length; i++) {
+          const p = evidence[i], next = (i+1)*count;
+          for (let s = 0; s < count; s++) {
+            const f = forward[next-count+s];
+            if (empty[s]>=0) forward[next+empty[s]] += f*(1-p);
+            if (filled[s]>=0) forward[next+filled[s]] += f*p;
+          }
+        }
+        backward.fill(0,end,end+count);
+        backward[end+count-1]=1;
+        if(count>1) backward[end+count-2]=1;
+        for(let i=cells.length-1;i>=0;i--){
+          const cell=cells[i], p=evidence[i], next=(i+1)*count;
+          let one=0, zero=0;
+          for(let s=0;s<count;s++){
+            const a=empty[s]<0?0:backward[next+empty[s]];
+            const b=filled[s]<0?0:backward[next+filled[s]];
+            const f=forward[next-count+s];
+            zero+=f*a;
+            one+=f*b;
+            backward[next-count+s]=a*(1-p)+b*p;
+          }
+          if (one+zero===0) return;
+          const target=Math.max(.00001,Math.min(.99999,one/(one+zero)));
+          outgoing[cell]=damping*outgoing[cell]+(1-damping)*target;
+        }
+      }
+      if(round<10 || round%5!==0) continue;
+      for(let i=0;i<grid.length;i++){
+        const a=messages[0][i], b=messages[1][i];
+        const prob=a*b/(a*b+(1-a)*(1-b));
+        estimate[i]=prob;
+        grid[i]=prob>1-threshold?2:prob<threshold?1:0;
+      }
+      const priorBudget=budget;
+      budget=8_000_000;
+      const result=search(grid.slice(),opened);
+      budget=priorBudget;
+      if(result) return result;
+      if (round >= 25 && round % 15 === 10) {
+        const bad = lines.map(({cells}, id) => {
+          const runs = [];
+          let length = 0;
+          for (const cell of cells) {
+            if (estimate[cell] > .5) length++;
+            else if (length) { runs.push(length); length = 0; }
+          }
+          if (length) runs.push(length);
+          return runs.length !== clues[id].length || runs.some((v,i)=>v!==clues[id][i]);
+        });
+        for (const radius of [0,2,5]) {
+          const near = bad.map((_,id)=>bad.slice(Math.max(id<height?0:height,id-radius),Math.min(id<height?height:lines.length,id+radius+1)).some(Boolean));
+          const repair = grid.slice();
+          for(let i=0;i<repair.length;i++) {
+            if(near[Math.floor(i/width)] && near[height+i%width]) repair[i]=0;
+          }
+          budget=15_000_000;
+          const fixed=search(repair,opened);
+          budget=priorBudget;
+          if(fixed) return fixed;
+        }
+      }
+      if(decimate && round>=20){
+        const order=Array.from(grid.keys()).filter(i=>!pins[i]).sort((a,b)=>Math.abs(estimate[b]-.5)-Math.abs(estimate[a]-.5));
+        const take=Math.max(1,Math.floor(order.length*.075));
+        for(const i of order.slice(0,take)) pins[i]=estimate[i]>.5?2:1;
+      }
+    }
+  }
+
+  return infer(.25,.005) ?? infer(.55,.0001,0,true) ?? infer(.45,.00001,.08,true) ?? search(new Int8Array(width*height), opened) ?? best;
 }
 
 const input = process.env.MAKEFUN_INPUT_DIR ?? '/input';
