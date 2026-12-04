@@ -103,13 +103,14 @@ function solve(width: number, height: number, clues: number[][]) {
       bestUnknown = unknown;
       best = grid.slice();
     }
-    // A previous branch can change the shared line statistics. Both affected
-    // lines are propagated again whenever a speculative cell is assigned.
+    // Restore line counts when testing the other side of a failed branch.
+    const savedOdds = odds.slice();
     const cross = [Math.floor(chosen / width), height + chosen % width];
     const trial = grid.slice();
     trial[chosen] = value;
     const result = search(trial, cross);
     if (result || budget < 0) return result;
+    odds.set(savedOdds);
     grid[chosen] = 3 - value;
     return search(grid, cross);
   }
