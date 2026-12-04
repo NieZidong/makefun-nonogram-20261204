@@ -28,6 +28,7 @@ function solve(width: number, height: number, clues: number[][]) {
   const backward = new Float64Array(span * span);
   const odds = new Float64Array(width * height * 2);
   const opened = lines.map((_, i) => i);
+  let guided = false;
   let budget = 80_000_000;
   let remaining = 320_000_000;
   let best = new Int8Array(width * height);
@@ -92,7 +93,8 @@ function solve(width: number, height: number, clues: number[][]) {
       if (grid[i]) continue;
       unknown++;
       const a = odds[i * 2], b = odds[i * 2 + 1];
-      const one = a * b, zero = (1 - a) * (1 - b);
+      const prior = guided ? Math.max(.00001, Math.min(.99999, estimate[i])) : .5;
+      const one = a * b * prior, zero = (1 - a) * (1 - b) * (1 - prior);
       const strength = Math.abs(one - zero) / (one + zero);
       if (strength > confidence) {
         chosen = i;
@@ -209,7 +211,18 @@ function solve(width: number, height: number, clues: number[][]) {
     }
   }
 
-  return infer(.25,.005) ?? infer(.55,.0001,0,true) ?? infer(.45,.00001,.08,true) ?? search(new Int8Array(width*height), opened) ?? best;
+  const initial = infer(.25,.005) ?? infer(.55,.0001,0,true) ?? infer(.45,.00001,.08,true) ?? search(new Int8Array(width*height), opened);
+  if(initial) return initial;
+  // A separate work allowance guarantees the recovery search can expand nodes.
+  guided = true;
+  remaining = 160_000_000;
+  for (const tolerance of [1e-8, 1e-12, 0]) {
+    const partial = Int8Array.from(estimate, p => p < tolerance ? 1 : 1-p < tolerance ? 2 : 0);
+    budget = 52_000_000;
+    const recovered = search(partial, opened);
+    if (recovered) return recovered;
+  }
+  return best;
 }
 
 const input = process.env.MAKEFUN_INPUT_DIR ?? '/input';
